@@ -369,6 +369,11 @@ app/src/main/java/dev/vlad/pvecontrol/
 
 Эти функции можно добавить поверх `ProxmoxApi` — архитектура к этому готова.
 
+## Лицензия
+
+Проект распространяется под лицензией **GNU General Public License v3.0**.
+Полный текст — в файле [LICENSE](LICENSE).
+
 ---
 
 Proxmox VE — товарный знак Proxmox Server Solutions GmbH. Проект не связан

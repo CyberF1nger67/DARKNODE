@@ -371,6 +371,11 @@ The app manages existing infrastructure. Not implemented yet:
 These features can be added on top of `ProxmoxApi` — the architecture is ready
 for it.
 
+## License
+
+This project is licensed under the **GNU General Public License v3.0**.
+See the [LICENSE](LICENSE) file for the full text.
+
 ---
 
 Proxmox VE is a trademark of Proxmox Server Solutions GmbH. This project is not
