@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.vlad.pvecontrol.data.SessionManager
 import dev.vlad.pvecontrol.data.ShutdownStore
+import dev.vlad.pvecontrol.data.shutdown.ShutdownScheduler
 import dev.vlad.pvecontrol.data.model.Guest
 import kotlinx.coroutines.delay
 import dev.vlad.pvecontrol.data.model.PveTask
@@ -188,7 +189,7 @@ fun NodeScreen(
                         onDismissRequest = { powerMenuOpen = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Выключение по расписанию") },
+                            text = { Text("Таймер выключения на сервере") },
                             leadingIcon = {
                                 Icon(Icons.Default.Schedule, contentDescription = null)
                             },
@@ -313,7 +314,7 @@ fun NodeScreen(
                             Spacer(Modifier.size(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    "Выключение по расписанию",
+                                    "Таймер выключения на сервере",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -402,12 +403,14 @@ fun NodeScreen(
             nodeName = nodeName,
             active = activeShutdown,
             busy = shutdownBusy,
-            onDismiss = { showShutdownDialog = false },
+            sshReady = ShutdownScheduler.isProfileReady(session.profile),
+            onDismiss = { if (!shutdownBusy) showShutdownDialog = false },
             onSchedule = { triggerAt ->
                 shutdownVm.schedule(nodeName, triggerAt)
                 showShutdownDialog = false
             },
-            onCancelSchedule = { shutdownVm.cancel(it) }
+            onCancelSchedule = { shutdownVm.cancel(it) },
+            onRefresh = { shutdownVm.refresh(nodeName) }
         )
     }
 }

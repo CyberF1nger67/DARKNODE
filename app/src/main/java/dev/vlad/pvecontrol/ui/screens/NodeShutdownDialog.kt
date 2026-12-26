@@ -1,21 +1,13 @@
 package dev.vlad.pvecontrol.ui.screens
 
-import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,7 +27,7 @@ import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,17 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.vlad.pvecontrol.data.model.ScheduledShutdown
-import dev.vlad.pvecontrol.data.shutdown.ShutdownScheduler
 import dev.vlad.pvecontrol.ui.components.Button
 import dev.vlad.pvecontrol.ui.components.OutlinedButton
 import dev.vlad.pvecontrol.ui.components.TextButton
@@ -86,8 +72,8 @@ private fun defaultScheduleTime(): Pair<LocalDate, Int> {
 }
 
 /**
- * Schedules a node shutdown on the phone. The alarm is delivered by
- * AlarmManager even when the app is closed; the server itself stays untouched.
+ * Creates a shutdown timer directly on the Proxmox node via SSH (systemd).
+ * The timer then lives on the server and fires even if the phone is off.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,11 +81,12 @@ fun NodeShutdownDialog(
     nodeName: String,
     active: ScheduledShutdown?,
     busy: Boolean,
+    sshReady: Boolean,
     onDismiss: () -> Unit,
     onSchedule: (Long) -> Unit,
-    onCancelSchedule: (ScheduledShutdown) -> Unit
+    onCancelSchedule: (ScheduledShutdown) -> Unit,
+    onRefresh: () -> Unit
 ) {
-    val context = LocalContext.current
     val zone = remember { ZoneId.systemDefault() }
     val initial = remember { defaultScheduleTime() }
     var selectedDate by remember { mutableStateOf(initial.first) }
@@ -108,29 +95,7 @@ fun NodeShutdownDialog(
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
 
-    var exactAllowed by remember {
-        mutableStateOf(ShutdownScheduler.exactAlarmAllowed(context))
-    }
-    fun hasNotificationPermission(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-    var notificationsAllowed by remember { mutableStateOf(hasNotificationPermission()) }
-    val notificationLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted -> notificationsAllowed = granted }
-
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                exactAllowed = ShutdownScheduler.exactAlarmAllowed(context)
-                notificationsAllowed = hasNotificationPermission()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
+    LaunchedEffect(nodeName) { onRefresh() }
 
     val triggerAt = remember(selectedDate, selectedHour, selectedMinute, zone) {
         selectedDate
@@ -140,22 +105,6 @@ fun NodeShutdownDialog(
             .toEpochMilli()
     }
     val inFuture = triggerAt > System.currentTimeMillis() + 1_000L
-    val openExactSettings = {
-        val intent = ShutdownScheduler.exactAlarmSettingsIntent(context)
-        if (intent != null) {
-            runCatching { context.startActivity(intent) }.onFailure {
-                runCatching {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:${context.packageName}")
-                        )
-                    )
-                }
-            }
-        }
-        Unit
-    }
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -167,12 +116,13 @@ fun NodeShutdownDialog(
                 modifier = Modifier.size(30.dp)
             )
         },
-        title = { Text("Плановое выключение") },
+        title = { Text("Таймер выключения") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "Узел «$nodeName» выключится в заданное время, даже если приложение " +
-                        "закрыто. Все виртуальные машины и контейнеры будут остановлены.",
+                    "Узел «$nodeName» выключится в заданное время. Таймер создаётся " +
+                        "на сервере Proxmox и сработает, даже если телефон выключен " +
+                        "или недоступен.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(Modifier.height(10.dp))
@@ -181,14 +131,33 @@ fun NodeShutdownDialog(
                     color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
                 ) {
                     Text(
-                        "В этот момент телефон должен быть в сети с доступом к серверу. " +
-                            "Включить сервер после выключения можно физически или через Wake on LAN.",
+                        "В назначенное время узел остановит все виртуальные машины " +
+                            "и контейнеры и выключится. Включить его после этого можно " +
+                            "физически или через Wake on LAN.",
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(10.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
+                }
+
+                if (!sshReady) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                    ) {
+                        Text(
+                            "Для создания таймера на сервере нужен профиль с входом " +
+                                "root@pam по паролю и доступный SSH (порт 22).",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 if (active != null) {
@@ -203,7 +172,7 @@ fun NodeShutdownDialog(
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                         ) {
                             Text(
-                                "Уже запланировано",
+                                "Таймер уже установлен на сервере",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -218,7 +187,7 @@ fun NodeShutdownDialog(
                                 onClick = { onCancelSchedule(active) },
                                 enabled = !busy
                             ) {
-                                Text("Отменить выключение")
+                                Text("Отменить таймер")
                             }
                         }
                     }
@@ -276,64 +245,6 @@ fun NodeShutdownDialog(
                     )
                 }
 
-                if (!exactAllowed) {
-                    Spacer(Modifier.height(12.dp))
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.errorContainer
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp)
-                        ) {
-                            Text(
-                                "Для точного срабатывания разрешите «Будильники и напоминания» " +
-                                    "в настройках приложения.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Button(
-                                onClick = openExactSettings,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Открыть настройки")
-                            }
-                        }
-                    }
-                }
-
-                if (!notificationsAllowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    Spacer(Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp)
-                        ) {
-                            Text(
-                                "Разрешите уведомления, чтобы узнать результат выключения " +
-                                    "или сообщение об ошибке.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = {
-                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Разрешить уведомления")
-                            }
-                        }
-                    }
-                }
-
                 if (busy) {
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -343,7 +254,7 @@ fun NodeShutdownDialog(
                         )
                         Spacer(Modifier.size(8.dp))
                         Text(
-                            "Сохраняем расписание…",
+                            "Связываемся с сервером по SSH…",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -354,7 +265,7 @@ fun NodeShutdownDialog(
         confirmButton = {
             TextButton(
                 onClick = { onSchedule(triggerAt) },
-                enabled = !busy && inFuture && exactAllowed
+                enabled = !busy && inFuture && sshReady
             ) {
                 Icon(
                     Icons.Default.PowerSettingsNew,
@@ -362,7 +273,7 @@ fun NodeShutdownDialog(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.size(6.dp))
-                Text(if (active != null) "Перенести" else "Запланировать")
+                Text(if (active != null) "Перенести" else "Установить таймер")
             }
         },
         dismissButton = {

@@ -31,8 +31,9 @@ The app UI is currently in Russian.
 - Guest power management: start, graceful shutdown, reboot, and forced stop.
 - Shut down and reboot the Proxmox node itself with confirmation by server
   name (buttons on the dashboard and in the node menu).
-- Scheduled node shutdown at a chosen date and time: the alarm runs on the
-  phone even when the app is closed, and nothing is installed on the server.
+- Scheduled node shutdown at a chosen date and time: the app installs a
+  one-shot systemd timer on the Proxmox host over SSH; it fires even when the
+  phone is switched off or offline.
 - Wake on LAN: send a magic packet to power on a server from the main menu.
 - Edit VM and container parameters: name/hostname, description, tags, cores,
   sockets (VM), memory, swap (CT), start on boot, deletion protection, and
@@ -80,8 +81,8 @@ The app UI is currently in Russian.
 
 ## Building
 
-The project is built and tested with JDK 17 and Android SDK 35 (app version 2.7,
-versionCode 18).
+The project is built and tested with JDK 17 and Android SDK 35 (app version 2.8,
+versionCode 19).
 
 ```bash
 # from the project root
@@ -297,25 +298,31 @@ reschedules background checks after device reboot.
 
 ### Scheduled server shutdown
 
-A node can be shut down at a chosen date and time. The schedule is stored on
-the phone and delivered by Android's `AlarmManager` to a broadcast receiver,
-so the app does not need to stay open. Nothing is installed or changed on the
-Proxmox server itself: when the alarm fires, the phone sends the usual
-shutdown command through the Proxmox VE API using the saved profile
-credentials.
+A node can be shut down at a chosen date and time. The app connects to the
+Proxmox host over SSH (port 22) with the saved `root@pam` password and creates
+a one-shot systemd timer:
 
-- Open the node screen → power button menu → **«Выключение по расписанию»**,
-  or use **«Выключение по расписанию»** in the power card on the dashboard.
-- Pick a date and time (phone local time) and tap **«Запланировать»**.
-- An active schedule is shown on the node screen and on the dashboard; it can
-  be moved or cancelled there.
-- On Android 12+ allow **Alarms & reminders** (`SCHEDULE_EXACT_ALARM`) for
-  exact timing, and allow notifications to receive the result.
-- The phone must have network access to the server at the scheduled moment.
-- After a phone reboot or an app update, saved schedules are restored; a
-  schedule missed while the phone was off is removed with a notification.
-- If the command cannot be delivered, the app retries up to three times about
-  a minute apart and then reports an error.
+- `/etc/systemd/system/darknode-shutdown-<node>.timer` and `.service`;
+- `/etc/darknode-shutdown-<node>.epoch`.
+
+No packages, background services, or cron jobs are installed. The timer is
+managed by the server's own systemd, so it fires even when the phone is
+switched off, offline, or the app is closed.
+
+- Requirements: a profile with `root@pam` password login and SSH access to the
+  server on port 22. With an API token or another user the install button is
+  disabled.
+- Open the node screen → power button menu → **«Таймер выключения на сервере»**,
+  or use **«Таймер выключения»** in the power card on the dashboard.
+- Pick a date and time (phone local time) and tap **«Установить таймер»**.
+- An active timer is shown on the node screen and on the dashboard; there it
+  can be moved to a new time or cancelled. Opening the dialog re-checks the
+  timer on the server.
+- For a clustered node different from the SSH host, the timer sends the
+  shutdown command through `pvesh` on the SSH host, so the SSH host must stay
+  powered on until the timer fires.
+- The phone only needs network access while creating, changing, cancelling,
+  or refreshing the timer, not at the scheduled moment.
 
 ### Wake on LAN
 
@@ -344,7 +351,7 @@ app/src/main/java/dev/vlad/pvecontrol/
 │   ├── ProfileStore.kt          # DataStore, server list
 │   ├── SettingsStore.kt         # DataStore, theme, accent, notifications
 │   ├── WolStore.kt              # DataStore, Wake-on-LAN targets
-│   ├── ShutdownStore.kt         # DataStore, scheduled node shutdowns
+│   ├── ShutdownStore.kt         # DataStore, cached shutdown timers
 │   ├── SessionManager.kt        # active connection
 │   ├── model/
 │   │   ├── Models.kt            # data models
@@ -352,7 +359,7 @@ app/src/main/java/dev/vlad/pvecontrol/
 │   ├── monitor/
 │   │   └── AlertMonitor.kt      # background checks and notifications
 │   ├── shutdown/
-│   │   └── ShutdownScheduler.kt # AlarmManager, receiver, result notifications
+│   │   └── ShutdownScheduler.kt # SSH + systemd timer management
 │   ├── upgrade/
 │   │   └── NodeUpgradeManager.kt # automatic node upgrade without a console
 │   ├── shell/
@@ -381,9 +388,10 @@ app/src/main/java/dev/vlad/pvecontrol/
 - Certificate verification should be disabled (`allowInsecure`) only for
   self-signed certificates on a trusted network.
 - App permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`
-  (Android 13+), `RECEIVE_BOOT_COMPLETED` (restore background checks and
-  scheduled shutdowns after reboot), and `SCHEDULE_EXACT_ALARM` (Android 12+,
-  exact time for a scheduled shutdown).
+  (Android 13+), and `RECEIVE_BOOT_COMPLETED` (restore background checks after
+  reboot).
+- The scheduled shutdown connects over SSH using the saved root password; the
+  SSH host key is not pinned.
 
 ## Current limitations
 
@@ -394,8 +402,8 @@ The app manages existing infrastructure. Not implemented yet:
 - automatic import of a downloaded cloud image when creating a VM (the image is
   saved to a storage with `import` content and is available for import);
 - backup management (list/restore) and scheduling;
-- server-side scheduling: a scheduled shutdown is executed from the phone, so
-  the phone must be online at the chosen time;
+- scheduled shutdown of a cluster node when the SSH host itself is powered
+  off at the trigger time;
 - push notifications about tasks.
 
 These features can be added on top of `ProxmoxApi` — the architecture is ready

@@ -50,6 +50,21 @@ class ShutdownStore(private val context: Context) {
         return removed
     }
 
+    /** Removes a cached timer for the given server and node. */
+    suspend fun removeFor(profileId: String, node: String): ScheduledShutdown? {
+        var removed: ScheduledShutdown? = null
+        context.shutdownDataStore.edit { prefs ->
+            val current = decode(prefs[schedulesKey])
+            removed = current.firstOrNull { it.profileId == profileId && it.node == node }
+            if (removed != null) {
+                prefs[schedulesKey] = encode(
+                    current.filterNot { it.profileId == profileId && it.node == node }
+                )
+            }
+        }
+        return removed
+    }
+
     private fun encode(schedules: List<ScheduledShutdown>): String {
         val array = JSONArray()
         schedules.forEach { s ->
@@ -60,7 +75,6 @@ class ShutdownStore(private val context: Context) {
                     put("node", s.node)
                     put("plannedAt", s.plannedAt)
                     put("fireAt", s.fireAt)
-                    put("attempts", s.attempts)
                 }
             )
         }
@@ -85,8 +99,7 @@ class ShutdownStore(private val context: Context) {
                             profileId = profileId,
                             node = node,
                             plannedAt = plannedAt,
-                            fireAt = o.optLong("fireAt", plannedAt).takeIf { it > 0L } ?: plannedAt,
-                            attempts = o.optInt("attempts", 0)
+                            fireAt = o.optLong("fireAt", plannedAt).takeIf { it > 0L } ?: plannedAt
                         )
                     )
                 }

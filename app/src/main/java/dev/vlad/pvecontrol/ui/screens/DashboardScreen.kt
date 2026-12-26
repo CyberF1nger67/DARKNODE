@@ -71,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.vlad.pvecontrol.data.SessionManager
 import dev.vlad.pvecontrol.data.ShutdownStore
+import dev.vlad.pvecontrol.data.shutdown.ShutdownScheduler
 import dev.vlad.pvecontrol.data.model.ClusterResource
 import dev.vlad.pvecontrol.data.model.PveNode
 import dev.vlad.pvecontrol.ui.components.ErrorState
@@ -453,7 +454,7 @@ fun DashboardScreen(
                                     )
                                     Spacer(Modifier.size(5.dp))
                                     Text(
-                                        "Выключение по расписанию",
+                                        "Таймер выключения",
                                         style = MaterialTheme.typography.labelLarge,
                                         maxLines = 1,
                                         softWrap = false,
@@ -463,7 +464,7 @@ fun DashboardScreen(
                                 if (activeShutdown != null) {
                                     Spacer(Modifier.height(6.dp))
                                     Text(
-                                        "Запланировано: ${formatDate(activeShutdown.plannedAt)}",
+                                        "Таймер на сервере: ${formatDate(activeShutdown.plannedAt)}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -578,12 +579,14 @@ fun DashboardScreen(
             nodeName = node,
             active = shutdownState.activeFor(session.profile?.id, node),
             busy = node in shutdownState.busyNodes,
+            sshReady = ShutdownScheduler.isProfileReady(session.profile),
             onDismiss = { if (node !in shutdownState.busyNodes) scheduleNode = null },
             onSchedule = { triggerAt ->
                 shutdownVm.schedule(node, triggerAt)
                 scheduleNode = null
             },
-            onCancelSchedule = { shutdownVm.cancel(it) }
+            onCancelSchedule = { shutdownVm.cancel(it) },
+            onRefresh = { shutdownVm.refresh(node) }
         )
     }
 }
