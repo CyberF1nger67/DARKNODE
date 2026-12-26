@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import dev.vlad.pvecontrol.data.ProfileStore
 import dev.vlad.pvecontrol.data.SessionManager
 import dev.vlad.pvecontrol.data.SettingsStore
+import dev.vlad.pvecontrol.data.ShutdownStore
 import dev.vlad.pvecontrol.data.WolStore
 import dev.vlad.pvecontrol.ui.screens.AboutScreen
 import dev.vlad.pvecontrol.ui.screens.ConsoleScreen
@@ -104,7 +105,8 @@ fun PveApp(
     profiles: ProfileStore,
     session: SessionManager,
     wol: WolStore,
-    settings: SettingsStore
+    settings: SettingsStore,
+    shutdowns: ShutdownStore
 ) {
     var stack by rememberSaveable(stateSaver = RouteStackSaver) {
         mutableStateOf<List<Route>>(listOf(Route.Profiles))
@@ -140,6 +142,7 @@ fun PveApp(
 
         is Route.Dashboard -> DashboardScreen(
             session = session,
+            shutdowns = shutdowns,
             onOpenNode = { node ->
                 nodeTab = 0
                 push(Route.Node(node))
@@ -152,6 +155,7 @@ fun PveApp(
         is Route.Node -> NodeScreen(
             session = session,
             nodeName = current.name,
+            shutdowns = shutdowns,
             tab = nodeTab,
             onTabChange = { nodeTab = it },
             onBack = pop,

@@ -31,6 +31,8 @@ The app UI is currently in Russian.
 - Guest power management: start, graceful shutdown, reboot, and forced stop.
 - Shut down and reboot the Proxmox node itself with confirmation by server
   name (buttons on the dashboard and in the node menu).
+- Scheduled node shutdown at a chosen date and time: the alarm runs on the
+  phone even when the app is closed, and nothing is installed on the server.
 - Wake on LAN: send a magic packet to power on a server from the main menu.
 - Edit VM and container parameters: name/hostname, description, tags, cores,
   sockets (VM), memory, swap (CT), start on boot, deletion protection, and
@@ -78,8 +80,8 @@ The app UI is currently in Russian.
 
 ## Building
 
-The project is built and tested with JDK 17 and Android SDK 35 (app version 2.6,
-versionCode 17).
+The project is built and tested with JDK 17 and Android SDK 35 (app version 2.7,
+versionCode 18).
 
 ```bash
 # from the project root
@@ -293,6 +295,28 @@ settings screen:
 On Android 8.0+, the notification channel is created automatically. The app
 reschedules background checks after device reboot.
 
+### Scheduled server shutdown
+
+A node can be shut down at a chosen date and time. The schedule is stored on
+the phone and delivered by Android's `AlarmManager` to a broadcast receiver,
+so the app does not need to stay open. Nothing is installed or changed on the
+Proxmox server itself: when the alarm fires, the phone sends the usual
+shutdown command through the Proxmox VE API using the saved profile
+credentials.
+
+- Open the node screen → power button menu → **«Выключение по расписанию»**,
+  or use **«Выключение по расписанию»** in the power card on the dashboard.
+- Pick a date and time (phone local time) and tap **«Запланировать»**.
+- An active schedule is shown on the node screen and on the dashboard; it can
+  be moved or cancelled there.
+- On Android 12+ allow **Alarms & reminders** (`SCHEDULE_EXACT_ALARM`) for
+  exact timing, and allow notifications to receive the result.
+- The phone must have network access to the server at the scheduled moment.
+- After a phone reboot or an app update, saved schedules are restored; a
+  schedule missed while the phone was off is removed with a notification.
+- If the command cannot be delivered, the app retries up to three times about
+  a minute apart and then reports an error.
+
 ### Wake on LAN
 
 The **Wake on LAN** button is in the main menu next to the server list.
@@ -320,12 +344,15 @@ app/src/main/java/dev/vlad/pvecontrol/
 │   ├── ProfileStore.kt          # DataStore, server list
 │   ├── SettingsStore.kt         # DataStore, theme, accent, notifications
 │   ├── WolStore.kt              # DataStore, Wake-on-LAN targets
+│   ├── ShutdownStore.kt         # DataStore, scheduled node shutdowns
 │   ├── SessionManager.kt        # active connection
 │   ├── model/
 │   │   ├── Models.kt            # data models
 │   │   └── Ksm.kt               # KSM/ksmtuned models
 │   ├── monitor/
 │   │   └── AlertMonitor.kt      # background checks and notifications
+│   ├── shutdown/
+│   │   └── ShutdownScheduler.kt # AlarmManager, receiver, result notifications
 │   ├── upgrade/
 │   │   └── NodeUpgradeManager.kt # automatic node upgrade without a console
 │   ├── shell/
@@ -354,8 +381,9 @@ app/src/main/java/dev/vlad/pvecontrol/
 - Certificate verification should be disabled (`allowInsecure`) only for
   self-signed certificates on a trusted network.
 - App permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`
-  (Android 13+), and `RECEIVE_BOOT_COMPLETED` — only to restore the background
-  check schedule after reboot.
+  (Android 13+), `RECEIVE_BOOT_COMPLETED` (restore background checks and
+  scheduled shutdowns after reboot), and `SCHEDULE_EXACT_ALARM` (Android 12+,
+  exact time for a scheduled shutdown).
 
 ## Current limitations
 
@@ -366,6 +394,8 @@ The app manages existing infrastructure. Not implemented yet:
 - automatic import of a downloaded cloud image when creating a VM (the image is
   saved to a storage with `import` content and is available for import);
 - backup management (list/restore) and scheduling;
+- server-side scheduling: a scheduled shutdown is executed from the phone, so
+  the phone must be online at the chosen time;
 - push notifications about tasks.
 
 These features can be added on top of `ProxmoxApi` — the architecture is ready

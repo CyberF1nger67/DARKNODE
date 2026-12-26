@@ -1,5 +1,6 @@
 package dev.vlad.pvecontrol.ui.screens
 
+import android.app.Application
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdateAlt
 import dev.vlad.pvecontrol.ui.components.Button
@@ -60,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.vlad.pvecontrol.data.SessionManager
+import dev.vlad.pvecontrol.data.ShutdownStore
 import dev.vlad.pvecontrol.data.model.ClusterResource
 import dev.vlad.pvecontrol.data.model.PveNode
 import dev.vlad.pvecontrol.ui.components.ErrorState
@@ -80,6 +84,7 @@ import dev.vlad.pvecontrol.ui.components.SectionHeader
 import dev.vlad.pvecontrol.ui.components.StatusBadge
 import dev.vlad.pvecontrol.ui.components.UsageBar
 import dev.vlad.pvecontrol.ui.formatBytes
+import dev.vlad.pvecontrol.ui.formatDate
 import dev.vlad.pvecontrol.ui.formatUptime
 import kotlinx.coroutines.delay
 
@@ -87,23 +92,37 @@ import kotlinx.coroutines.delay
 @Composable
 fun DashboardScreen(
     session: SessionManager,
+    shutdowns: ShutdownStore,
     onOpenNode: (String) -> Unit,
     onOpenUpdates: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val context = LocalContext.current
     val vm: DashboardViewModel = viewModel(
         key = "dashboard-${session.profile?.id}",
         factory = vmFactory { DashboardViewModel(session) }
     )
     val state by vm.state.collectAsStateWithLifecycle()
+    val shutdownVm: ShutdownScheduleViewModel = viewModel(
+        key = "shutdown-${session.profile?.id}",
+        factory = vmFactory {
+            ShutdownScheduleViewModel(context.applicationContext as Application, session, shutdowns)
+        }
+    )
+    val shutdownState by shutdownVm.state.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
     var selectedPowerNode by rememberSaveable { mutableStateOf<String?>(null) }
     var powerAction by remember { mutableStateOf<NodePowerAction?>(null) }
+    var scheduleNode by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
         vm.events.collect { snackbar.showSnackbar(it) }
+    }
+
+    LaunchedEffect(Unit) {
+        shutdownVm.events.collect { snackbar.showSnackbar(it) }
     }
 
     // The dashboard refreshes cluster metrics automatically while it is open.
@@ -276,6 +295,10 @@ fun DashboardScreen(
                             val powerNode = state.nodes.firstOrNull { it.node == selectedPowerNode }
                                 ?: state.nodes.firstOrNull { it.online }
                                 ?: state.nodes.first()
+                            val activeShutdown = shutdownState.activeFor(
+                                session.profile?.id,
+                                powerNode.node
+                            )
                             SectionCard {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconTile(Icons.Default.PowerSettingsNew, size = 34.dp)
@@ -414,6 +437,38 @@ fun DashboardScreen(
                                     }
                                 }
 
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = { scheduleNode = powerNode.node },
+                                    enabled = state.busyNode == null,
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Schedule,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.size(5.dp))
+                                    Text(
+                                        "Выключение по расписанию",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (activeShutdown != null) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        "Запланировано: ${formatDate(activeShutdown.plannedAt)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
                                 if (state.busyNode != null) {
                                     Spacer(Modifier.height(10.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -516,6 +571,20 @@ fun DashboardScreen(
                 onConfirm = { vm.nodeCommand(activePowerNode.node, action) }
             )
         }
+    }
+
+    scheduleNode?.let { node ->
+        NodeShutdownDialog(
+            nodeName = node,
+            active = shutdownState.activeFor(session.profile?.id, node),
+            busy = node in shutdownState.busyNodes,
+            onDismiss = { if (node !in shutdownState.busyNodes) scheduleNode = null },
+            onSchedule = { triggerAt ->
+                shutdownVm.schedule(node, triggerAt)
+                scheduleNode = null
+            },
+            onCancelSchedule = { shutdownVm.cancel(it) }
+        )
     }
 }
 

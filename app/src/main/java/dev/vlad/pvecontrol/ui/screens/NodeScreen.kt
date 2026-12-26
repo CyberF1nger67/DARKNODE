@@ -1,5 +1,6 @@
 package dev.vlad.pvecontrol.ui.screens
 
+import android.app.Application
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdateAlt
@@ -53,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.vlad.pvecontrol.data.SessionManager
+import dev.vlad.pvecontrol.data.ShutdownStore
 import dev.vlad.pvecontrol.data.model.Guest
 import kotlinx.coroutines.delay
 import dev.vlad.pvecontrol.data.model.PveTask
@@ -72,6 +76,7 @@ import dev.vlad.pvecontrol.ui.components.PveTopBar
 import dev.vlad.pvecontrol.ui.components.RunningColor
 import dev.vlad.pvecontrol.ui.components.SectionCard
 import dev.vlad.pvecontrol.ui.components.StatusBadge
+import dev.vlad.pvecontrol.ui.components.TextButton
 import dev.vlad.pvecontrol.ui.components.UsageBar
 import dev.vlad.pvecontrol.ui.formatBytes
 import dev.vlad.pvecontrol.ui.formatDate
@@ -83,6 +88,7 @@ import dev.vlad.pvecontrol.ui.formatUptime
 fun NodeScreen(
     session: SessionManager,
     nodeName: String,
+    shutdowns: ShutdownStore,
     tab: Int,
     onTabChange: (Int) -> Unit,
     onBack: () -> Unit,
@@ -92,6 +98,7 @@ fun NodeScreen(
     onCreateGuest: (String) -> Unit,
     onOpenGuest: (Guest) -> Unit
 ) {
+    val context = LocalContext.current
     val vm: NodeViewModel = viewModel(
         key = "node-${session.profile?.id}-$nodeName",
         factory = vmFactory { NodeViewModel(session, nodeName) }
@@ -102,8 +109,18 @@ fun NodeScreen(
         factory = vmFactory { KsmViewModel(session, nodeName) }
     )
     val ksmState by ksmVm.state.collectAsStateWithLifecycle()
+    val shutdownVm: ShutdownScheduleViewModel = viewModel(
+        key = "shutdown-${session.profile?.id}",
+        factory = vmFactory {
+            ShutdownScheduleViewModel(context.applicationContext as Application, session, shutdowns)
+        }
+    )
+    val shutdownState by shutdownVm.state.collectAsStateWithLifecycle()
+    val activeShutdown = shutdownState.activeFor(session.profile?.id, nodeName)
+    val shutdownBusy = nodeName in shutdownState.busyNodes
     var powerMenuOpen by remember { mutableStateOf(false) }
     var powerAction by remember { mutableStateOf<NodePowerAction?>(null) }
+    var showShutdownDialog by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
     // Returning from the guest screen refreshes the list immediately, and while this screen
@@ -122,6 +139,10 @@ fun NodeScreen(
 
     LaunchedEffect(Unit) {
         ksmVm.events.collect { snackbar.showSnackbar(it) }
+    }
+
+    LaunchedEffect(Unit) {
+        shutdownVm.events.collect { snackbar.showSnackbar(it) }
     }
 
     LaunchedEffect(state.powerBusy) {
@@ -166,6 +187,16 @@ fun NodeScreen(
                         expanded = powerMenuOpen,
                         onDismissRequest = { powerMenuOpen = false }
                     ) {
+                        DropdownMenuItem(
+                            text = { Text("Выключение по расписанию") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Schedule, contentDescription = null)
+                            },
+                            onClick = {
+                                powerMenuOpen = false
+                                showShutdownDialog = true
+                            }
+                        )
                         DropdownMenuItem(
                             text = { Text("Перезагрузить узел") },
                             leadingIcon = {
@@ -251,6 +282,58 @@ fun NodeScreen(
                     }
                 }
 
+                activeShutdown?.let { schedule ->
+                    Surface(
+                        onClick = { showShutdownDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                start = 12.dp,
+                                top = 8.dp,
+                                bottom = 8.dp,
+                                end = 4.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.size(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Выключение по расписанию",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    formatDate(schedule.plannedAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(
+                                onClick = { shutdownVm.cancel(schedule) },
+                                enabled = !shutdownBusy,
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Text("Отменить")
+                            }
+                        }
+                    }
+                }
+
                 NodeTabStrip(
                     selected = tab,
                     titles = listOf(
@@ -311,6 +394,20 @@ fun NodeScreen(
             busy = state.powerBusy,
             onDismiss = { if (!state.powerBusy) powerAction = null },
             onConfirm = { vm.nodeCommand(action) }
+        )
+    }
+
+    if (showShutdownDialog) {
+        NodeShutdownDialog(
+            nodeName = nodeName,
+            active = activeShutdown,
+            busy = shutdownBusy,
+            onDismiss = { showShutdownDialog = false },
+            onSchedule = { triggerAt ->
+                shutdownVm.schedule(nodeName, triggerAt)
+                showShutdownDialog = false
+            },
+            onCancelSchedule = { shutdownVm.cancel(it) }
         )
     }
 }

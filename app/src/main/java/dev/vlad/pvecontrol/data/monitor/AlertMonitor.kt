@@ -17,6 +17,8 @@ import dev.vlad.pvecontrol.MainActivity
 import dev.vlad.pvecontrol.R
 import dev.vlad.pvecontrol.data.ProfileStore
 import dev.vlad.pvecontrol.data.SettingsStore
+import dev.vlad.pvecontrol.data.ShutdownStore
+import dev.vlad.pvecontrol.data.shutdown.ShutdownScheduler
 import dev.vlad.pvecontrol.data.model.ClusterResource
 import dev.vlad.pvecontrol.data.model.PveNode
 import dev.vlad.pvecontrol.data.model.ServerProfile
@@ -86,8 +88,21 @@ class MonitorReceiver : BroadcastReceiver() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action == Intent.ACTION_BOOT_COMPLETED) {
-            AlertMonitorScheduler.schedule(context.applicationContext)
+        val action = intent?.action
+        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) {
+            return
+        }
+        val appContext = context.applicationContext
+        AlertMonitorScheduler.schedule(appContext)
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                runCatching {
+                    ShutdownScheduler.restore(appContext, ShutdownStore(appContext))
+                }
+            } finally {
+                pending.finish()
+            }
         }
     }
 }

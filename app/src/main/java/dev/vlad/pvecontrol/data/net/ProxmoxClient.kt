@@ -64,7 +64,10 @@ data class ClientConfig(
  * Low-level HTTP client for the Proxmox VE API.
  * Supports password login (ticket + CSRF) and API token authentication.
  */
-class ProxmoxClient(val config: ClientConfig) {
+class ProxmoxClient(
+    val config: ClientConfig,
+    callTimeoutSeconds: Long? = null
+) {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -73,6 +76,11 @@ class ProxmoxClient(val config: ClientConfig) {
         .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(35, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        .apply {
+            if (callTimeoutSeconds != null) {
+                callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+            }
+        }
         .build()
 
     /** Dedicated WebSocket console client: no read timeout and HTTP/1.1 only. */

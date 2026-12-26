@@ -372,3 +372,13 @@ data class WolTarget(
 ) {
     val endpoint: String get() = "$broadcast:$port"
 }
+
+/** Node shutdown scheduled by the app (executed by a local alarm). */
+data class ScheduledShutdown(
+    val id: String,
+    val profileId: String,
+    val node: String,
+    val plannedAt: Long,
+    val fireAt: Long = plannedAt,
+    val attempts: Int = 0
+)

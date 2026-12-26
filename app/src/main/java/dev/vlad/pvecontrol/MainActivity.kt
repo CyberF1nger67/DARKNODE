@@ -29,7 +29,8 @@ class MainActivity : ComponentActivity() {
                     profiles = app.profiles,
                     session = app.session,
                     wol = app.wol,
-                    settings = app.settings
+                    settings = app.settings,
+                    shutdowns = app.shutdowns
                 )
             }
         }
